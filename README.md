@@ -1,5 +1,7 @@
 # Azure Terraform CI/CD Demo
 
+[![Test Flask application](https://github.com/karlmarcusmorel-cpu/azure-terraform-cicd-demo/actions/workflows/test.yml/badge.svg)](https://github.com/karlmarcusmorel-cpu/azure-terraform-cicd-demo/actions/workflows/test.yml)
+
 A Cloud and DevOps portfolio project built with Python, Flask, Docker, Terraform and GitHub Actions.
 
 ## Features
