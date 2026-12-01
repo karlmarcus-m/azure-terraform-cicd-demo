@@ -172,6 +172,20 @@ When a change is pushed directly to `main`, the deployment job also:
 
 Docker images are tagged with the Git commit SHA instead of only using the `latest` tag.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    A[GitHub Repository] --> B[GitHub Actions]
+    B --> C[Tests]
+    B --> D[Docker Build]
+    D --> E[Azure Container Registry]
+    E --> F[Azure Container Apps]
+    F --> G[Flask API]
+
+    H[Terraform] --> I[Azure Infrastructure]
+```
+
 ## Authentication
 
 GitHub Actions connects to Azure using OIDC and a dedicated Azure managed identity.
