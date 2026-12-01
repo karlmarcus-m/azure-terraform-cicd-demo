@@ -1,4 +1,4 @@
-name: Test Flask application
+name: CI/CD - Flask to Azure Container Apps
 
 on:
   push:
@@ -8,29 +8,60 @@ on:
     branches:
       - main
 
+env:
+  ACR_NAME: marcusaztfdemob0b1
+  ACR_LOGIN_SERVER: marcusaztfdemob0b1.azurecr.io
+  IMAGE_NAME: azure-terraform-demo
+  RESOURCE_GROUP: rg-azure-terraform-demo
+  CONTAINER_APP_NAME: ca-azure-terraform-demo
+
 jobs:
   test:
+    name: Test and validate
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download repository
-        uses: actions/checkout@v7
+      - name: Checkout repository
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
-      - name: Install Python dependencies
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: Run Python tests
+      - name: Run tests
         run: python -m pytest
 
       - name: Build Docker image
         run: docker build -t azure-terraform-demo .
+
+      - name: Run Docker integration test
+        run: |
+          docker run -d \
+            --name azure-terraform-demo-test \
+            -p 8000:8000 \
+            azure-terraform-demo
+
+          for i in {1..15}; do
+            if curl --fail --silent http://localhost:8000/health; then
+              echo
+              echo "Container health check succeeded."
+              docker rm -f azure-terraform-demo-test
+              exit 0
+            fi
+
+            echo "Waiting for container..."
+            sleep 2
+          done
+
+          docker logs azure-terraform-demo-test
+          docker rm -f azure-terraform-demo-test
+          exit 1
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v4
@@ -40,14 +71,84 @@ jobs:
       - name: Check Terraform formatting
         run: terraform fmt -check -recursive
 
-      - name: Initialize Azure Terraform configuration
+      - name: Initialize Azure Terraform
         run: terraform -chdir=terraform init -backend=false
 
-      - name: Validate Azure Terraform configuration
+      - name: Validate Azure Terraform
         run: terraform -chdir=terraform validate
 
-      - name: Initialize local Terraform configuration
+      - name: Initialize local Terraform
         run: terraform -chdir=terraform-local init -backend=false
 
-      - name: Validate local Terraform configuration
+      - name: Validate local Terraform
         run: terraform -chdir=terraform-local validate
+
+  deploy:
+    name: Deploy to Azure
+    needs: test
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Log in to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Log in to Azure Container Registry
+        run: az acr login --name $ACR_NAME
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            -t $ACR_LOGIN_SERVER/$IMAGE_NAME:${GITHUB_SHA} \
+            .
+
+      - name: Push Docker image
+        run: |
+          docker push \
+            $ACR_LOGIN_SERVER/$IMAGE_NAME:${GITHUB_SHA}
+
+      - name: Install Container Apps extension
+        run: az extension add --name containerapp --upgrade
+
+      - name: Deploy to Azure Container Apps
+        run: |
+          az containerapp update \
+            --name $CONTAINER_APP_NAME \
+            --resource-group $RESOURCE_GROUP \
+            --image $ACR_LOGIN_SERVER/$IMAGE_NAME:${GITHUB_SHA}
+
+      - name: Verify deployment
+        run: |
+          FQDN=$(az containerapp show \
+            --name $CONTAINER_APP_NAME \
+            --resource-group $RESOURCE_GROUP \
+            --query properties.configuration.ingress.fqdn \
+            --output tsv)
+
+          echo "Application URL: https://$FQDN"
+
+          for i in {1..18}; do
+            if curl --fail --silent "https://$FQDN/health"; then
+              echo
+              echo "Deployment health check succeeded."
+              exit 0
+            fi
+
+            echo "Waiting for deployment..."
+            sleep 10
+          done
+
+          exit 1
